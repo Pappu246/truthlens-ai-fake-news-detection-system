@@ -200,6 +200,10 @@ jobs:
           assert matched["run_provenance"]["source_commit_sha"] == os.environ["EXPECTED_COMMIT_SHA"], "Matched-context artifact must identify the exact checked-out PR head"
           assert matched["dataset"]["claims_sha256"] == report["dataset"]["claims_sha256"]
           assert matched["dataset"]["corpus_sha256"] == report["dataset"]["corpus_sha256"]
+          passage = json.loads(Path("artifacts/v2-scifact-e2e/scifact-passage-granularity.json").read_text(encoding="utf-8"))
+          assert passage["run_provenance"]["source_commit_sha"] == os.environ["EXPECTED_COMMIT_SHA"], "Passage-granularity artifact must identify the exact checked-out PR head"
+          assert passage["dataset"]["claims_sha256"] == report["dataset"]["claims_sha256"]
+          assert passage["dataset"]["corpus_sha256"] == report["dataset"]["corpus_sha256"]
           bootstrap = json.loads(Path("artifacts/v2-scifact-e2e/scifact-matched-context-bootstrap.json").read_text(encoding="utf-8"))
           assert bootstrap["source"]["source_commit_sha"] == os.environ["EXPECTED_COMMIT_SHA"]
           assert bootstrap["sampling"]["bootstrap_unit"].startswith("claim_id")
