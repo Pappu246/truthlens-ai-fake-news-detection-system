@@ -11,6 +11,9 @@ on:
       - 'scripts/v2ScifactPassageGranularity.ts'
       - 'scripts/v2ScifactMatchedContext.ts'
       - 'scripts/v2ScifactMatchedContextTests.ts'
+      - 'scripts/v2ScifactTopKWindowDiagnostic.ts'
+      - 'scripts/v2ScifactTopKWindowHelpers.ts'
+      - 'scripts/v2ScifactTopKWindowTests.ts'
       - 'scripts/analyze_scifact_matched_context.py'
       - 'scripts/test_analyze_scifact_matched_context.py'
       - 'scripts/test_analyze_scifact_nli_errors.py'
@@ -32,6 +35,9 @@ on:
       - 'scripts/v2ScifactPassageGranularity.ts'
       - 'scripts/v2ScifactMatchedContext.ts'
       - 'scripts/v2ScifactMatchedContextTests.ts'
+      - 'scripts/v2ScifactTopKWindowDiagnostic.ts'
+      - 'scripts/v2ScifactTopKWindowHelpers.ts'
+      - 'scripts/v2ScifactTopKWindowTests.ts'
       - 'scripts/analyze_scifact_matched_context.py'
       - 'scripts/analyze_scifact_nli_errors.py'
       - 'scripts/test_analyze_scifact_nli_errors.py'
@@ -105,6 +111,8 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Test deterministic matched-context construction
         run: npm run test:v2-scifact-matched-context
+      - name: Test retrieved evidence window construction and selection
+        run: npm run test:v2-scifact-topk-window
 
       - name: Install local pretrained runtime
         run: npm install --verbose --no-audit --no-fund --no-save --onnxruntime-node-install-cuda=skip @huggingface/transformers@3.7.6 onnxruntime-node@1.21.0
@@ -171,6 +179,17 @@ jobs:
             --resamples 10000 \
             --seed 20261128
 
+      - name: Run fixed-retrieval top-K sentence-window diagnostic
+        env:
+          TRUTHLENS_V2_ML_CALL_TIMEOUT_MS: 180000
+        run: |
+          set -euo pipefail
+          npm run eval:v2-scifact-topk-window -- \
+            --data-dir=/tmp/truthlens-scifact/scifact \
+            --max-claims=300 \
+            --output=artifacts/v2-scifact-e2e/scifact-retrieved-topk-window.json \
+            2>&1 | tee artifacts/v2-scifact-e2e/scifact-retrieved-topk-window.log
+
       - name: Validate benchmark provenance and metric denominators
         env:
           EXPECTED_COMMIT_SHA: ${{ env.TRUTHLENS_EVALUATED_COMMIT_SHA }}
@@ -212,6 +231,17 @@ jobs:
           assert nli_error_audit["source"]["claims_sha256"] == report["dataset"]["claims_sha256"]
           assert nli_error_audit["source"]["corpus_sha256"] == report["dataset"]["corpus_sha256"]
           assert nli_error_audit["sampling"]["bootstrap_unit"].startswith("claim row")
+
+          window = json.loads(Path("artifacts/v2-scifact-e2e/scifact-retrieved-topk-window.json").read_text(encoding="utf-8"))
+          assert window["analysis_only"] is True and window["production_eligible"] is False
+          assert window["config"]["gold_used_for_windowing_or_selection"] is False
+          assert window["results"]["baseline_full_passage"]["confidence_calibration"]["ece_10"] is None
+          assert window["run_provenance"]["source_commit_sha"] == os.environ["EXPECTED_COMMIT_SHA"]
+          assert window["dataset"]["claims_sha256"] == report["dataset"]["claims_sha256"]
+          assert window["dataset"]["corpus_sha256"] == report["dataset"]["corpus_sha256"]
+          assert window["retrieval"]["identical_candidate_ids_in_paired_runs"] is True
+          assert window["dataset"]["claims_evaluated"] == 300
+          assert len(window["rows"]) == 300
 
           rows = report["rows"]
           # A successful benchmark is not sufficient unless the opt-in NLI

@@ -52,7 +52,9 @@
     "download:v2-candidate": "tsx scripts/v2DownloadCandidateModel.ts",
     "eval:v2-nli-candidate-comparison": "tsx scripts/v2NliCandidateComparison.ts",
     "test:v2-scifact-matched-context": "tsx scripts/v2ScifactMatchedContextTests.ts",
-    "eval:v2-scifact-matched-context": "tsx scripts/v2ScifactMatchedContext.ts"
+    "eval:v2-scifact-matched-context": "tsx scripts/v2ScifactMatchedContext.ts",
+    "test:v2-scifact-topk-window": "tsx scripts/v2ScifactTopKWindowTests.ts",
+    "eval:v2-scifact-topk-window": "tsx scripts/v2ScifactTopKWindowDiagnostic.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
