@@ -236,7 +236,7 @@ async function main(): Promise<void> {
       analysis_only: true,
       task: 'Paired component diagnostic; not end-to-end accuracy, not open-retrieval performance, and not a production release gate.',
       run_provenance: {
-        source_commit_sha: process.env.GITHUB_SHA || null,
+        source_commit_sha: process.env.TRUTHLENS_EVALUATED_COMMIT_SHA || process.env.GITHUB_SHA || null,
         source_ref: process.env.GITHUB_REF || null,
         event_name: process.env.GITHUB_EVENT_NAME || 'local',
         workflow_run_id: process.env.GITHUB_RUN_ID || null,
