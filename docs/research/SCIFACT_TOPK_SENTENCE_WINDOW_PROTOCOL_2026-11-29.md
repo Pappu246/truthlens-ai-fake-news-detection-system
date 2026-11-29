@@ -70,3 +70,14 @@ Does classifying short sentence windows from the **same evidence documents alrea
 ## Current decision
 
 Retrieval recall is strong enough to justify isolating the NLI passage-granularity question. Directional performance is not acceptable as a production-quality result. Do not promote a model or tune confidence/relatedness thresholds from these findings. The next implementation should be a standalone analysis runner plus deterministic helper tests, wired as a separate artifact step; it must not change the live V2 pipeline or its aggregation behavior.
+
+## Provenance correction identified after artifact inspection
+
+The top-level E2E report, NLI error audit, matched-context report, and matched-context bootstrap all identify evaluated PR head `5fbcebab743e6070d4c929a806ffb4a32a0d8caf`. The historical passage-granularity sidecar instead recorded merge SHA `1266ce8e2485f13ee9b6e2d355647e5779711a2d`, because its runner read `GITHUB_SHA` rather than the explicit evaluated-head variable. The old sidecar is therefore not exact-head-bound and must not be described as exact-head evidence.
+
+Corrected on the research branch:
+- `scripts/v2ScifactPassageGranularity.ts` now prefers `TRUTHLENS_EVALUATED_COMMIT_SHA` and falls back to `GITHUB_SHA`.
+- The SciFact workflow now fails unless the passage-granularity artifact's source commit and frozen dataset hashes match the main benchmark artifact.
+
+These corrections are committed after the historical run. A fresh exact-head SciFact workflow run is required to validate the fix; the old run remains historically provenance-mismatched for this one sidecar.
+
