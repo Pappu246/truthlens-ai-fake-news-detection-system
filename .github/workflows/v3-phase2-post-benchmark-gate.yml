@@ -3,10 +3,10 @@ name: TruthLens Phase 2 Post-Benchmark Exit Gate
 'on':
   push:
     branches:
-      - fix/phase2-post-benchmark-exit-gate
+      - "research/**"
   pull_request:
     branches:
-      - main
+      - "research/**"
     paths:
       - ".github/workflows/v3-phase2-post-benchmark-gate.yml"
   workflow_run:
