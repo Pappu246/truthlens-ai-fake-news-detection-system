@@ -66,7 +66,7 @@ if (predictions.length !== count || claims.length !== count) throw new Error('Me
 for (let i = 0; i < count; i++) {
   const expectedId = start + i;
   if (claims[i]?.id !== expectedId) throw new Error('Claim order mismatch at ' + expectedId);
-  if (predictions[i]?.label !== claims[i]?.prediction_label) throw new Error('Prediction/provenance mismatch at ' + expectedId);
+  if (predictions[i]?.label !== claims[i]?.production_prediction_label) throw new Error('Official prediction/production-policy label mismatch at ' + expectedId);
 }
 const provenance = {
   ...chunks[0].provenance,
