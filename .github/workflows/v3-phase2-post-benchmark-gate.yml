@@ -167,6 +167,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: truthlens-v3-phase2-post-benchmark-gate-${{ github.run_id }}
-          path: artifacts/v3/phase2-exit-gate.json
+          path: artifacts/v3/public-benchmark-gate.json
           if-no-files-found: warn
           retention-days: 90
