@@ -13,8 +13,9 @@ function writeChunk(root, start, count) {
   fs.mkdirSync(dir, { recursive: true });
   const predictions = [], claims = [];
   for (let id = start; id < start + count; id++) {
+    // Benchmark direction and the official production-mapped label can differ.
     predictions.push({ label: 'Supported', string_evidence: [], justification: '' });
-    claims.push({ id, gold_label: 'Supported', prediction_label: 'Supported', production_prediction_label: 'Supported' });
+    claims.push({ id, gold_label: 'Supported', prediction_label: 'Not Enough Evidence', production_prediction_label: 'Supported' });
   }
   const provenance = {
     evaluation_count: count,
