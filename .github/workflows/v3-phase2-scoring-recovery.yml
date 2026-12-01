@@ -135,75 +135,135 @@ jobs:
             --top-k=100
       - name: Assert complete candidate set
         run: test "$(wc -l < artifacts/v3/fever/candidates.jsonl)" -eq 19998
+      - name: Partition full FEVER candidates into four claim ranges
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          src=Path("artifacts/v3/fever/candidates.jsonl");root=Path("artifacts/v3/fever/shards");root.mkdir(parents=True,exist_ok=True)
+          starts=[(0,5000),(5000,5000),(10000,5000),(15000,4998)]
+          files=[(s,n,(root/f"shard-{s}.jsonl").open("w",encoding="utf-8")) for s,n in starts];counts=[0]*4
+          try:
+              with src.open(encoding="utf-8") as inp:
+                  for i,line in enumerate(inp):
+                      j=0 if i<5000 else 1 if i<10000 else 2 if i<15000 else 3
+                      files[j][2].write(line);counts[j]+=1
+              if counts != [5000,5000,5000,4998]: raise SystemExit(f"Unexpected shard counts: {counts}")
+          finally:
+              for _,_,fh in files: fh.close()
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: truthlens-v3-fever-candidates-${{ github.run_number }}
           path: |
             artifacts/v3/fever/candidates.jsonl
+            artifacts/v3/fever/shards/
             artifacts/v3/benchmark-assets/fever/shared_task_dev.jsonl
             artifacts/v3/benchmark-assets/fever/asset-manifest.json
           if-no-files-found: error
           retention-days: 1
 
-  fever-full:
-    name: FEVER labeled dev 19,998-claim evaluation
+  fever-shard:
+    name: FEVER dev shard ${{ matrix.start }}
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    timeout-minutes: 300
     needs: fever-candidates
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {start: 0, count: 5000}
+          - {start: 5000, count: 5000}
+          - {start: 10000, count: 5000}
+          - {start: 15000, count: 4998}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
+        with: {node-version: 22, cache: npm}
       - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
+        with: {python-version: '3.11'}
       - run: npm ci
       - name: Install local pretrained runtime
         run: npm install --no-save --package-lock=false --onnxruntime-node-install-cuda=skip @huggingface/transformers@3.7.6 onnxruntime-node@1.21.0
       - name: Download and verify sealed V2 models
         run: npm run download:v2-models
-      - name: Install FEVER candidate artifact
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           name: truthlens-v3-fever-candidates-${{ github.run_number }}
           path: artifacts/v3
-      - name: Run TruthLens FEVER full evaluation
+      - name: Evaluate exact FEVER claim range
+        env:
+          START: ${{ matrix.start }}
+          COUNT: ${{ matrix.count }}
         run: |
+          set -euo pipefail
+          mkdir -p "artifacts/v3/fever/shard-$START"
           npx tsx scripts/benchmarks/v3FeverEvaluate.ts \
-            --input=artifacts/v3/fever/candidates.jsonl \
-            --max-claims=19998 \
-            --output=artifacts/v3/fever/truthlens-adapter-report.json \
-            --predictions-output=artifacts/v3/fever/truthlens-predictions.json \
-            --claims-sha256="$(jq -r '.files[] | select(.name=="shared_task_dev.jsonl") | .sha256' artifacts/v3/benchmark-assets/fever/asset-manifest.json)" \
-            --corpus-sha256="$(jq -r '.files[] | select(.name=="wiki-pages.zip") | .sha256' artifacts/v3/benchmark-assets/fever/asset-manifest.json)" \
+            --input="artifacts/v3/fever/shards/shard-$START.jsonl" \
+            --max-claims="$COUNT" \
+            --output="artifacts/v3/fever/shard-$START/truthlens-adapter-report.json" \
+            --predictions-output="artifacts/v3/fever/shard-$START/truthlens-predictions.json" \
+            --claims-sha256="$(jq -r '.files[] | select(.name==\"shared_task_dev.jsonl\") | .sha256' artifacts/v3/benchmark-assets/fever/asset-manifest.json)" \
+            --corpus-sha256="$(jq -r '.files[] | select(.name==\"wiki-pages.zip\") | .sha256' artifacts/v3/benchmark-assets/fever/asset-manifest.json)" \
             --commit-sha="$TRUTHLENS_EVALUATED_COMMIT_SHA" \
             --config-sha256="$(sha256sum research/multibenchmark-manifest.json | cut -d' ' -f1)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: truthlens-v3-fever-score-shard-${{ matrix.start }}
+          path: artifacts/v3/fever/shard-${{ matrix.start }}/
+          if-no-files-found: error
+          retention-days: 7
+
+  fever-aggregate:
+    name: FEVER official full dev score (19,998 claims)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    needs: fever-shard
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: truthlens-v3-fever-score-shard-*
+          path: artifacts/v3/fever-shards
+          merge-multiple: false
+      - name: Merge shard reports and predictions
+        env:
+          EVALUATED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';import path from 'node:path';
+          const root='artifacts/v3/fever-shards',expected=new Map([[0,5000],[5000,5000],[10000,5000],[15000,4998]]);
+          const dirs=fs.readdirSync(root,{withFileTypes:true}).filter(x=>x.isDirectory()).map(x=>path.join(root,x.name));
+          const ss=dirs.map(dir=>({dir,start:Number(path.basename(dir).split('-').at(-1)),r:JSON.parse(fs.readFileSync(path.join(dir,'truthlens-adapter-report.json'),'utf8')),p:JSON.parse(fs.readFileSync(path.join(dir,'truthlens-predictions.json'),'utf8'))})).sort((x,y)=>x.start-y.start);
+          if(ss.length!==4)throw Error('Expected four FEVER shards');
+          const first=ss[0].r;let n=0,h=0,d=0,acc=0,pacc=0;const rows=[];
+          for(const s of ss){const k=expected.get(s.start);if(!k||s.r.dataset.evaluation_count!==k||s.p.length!==k)throw Error('Incomplete FEVER shard '+s.start);
+            if(s.r.provenance.commit_sha!==process.env.EVALUATED_SHA||JSON.stringify(s.r.model)!==JSON.stringify(first.model)||JSON.stringify(s.r.runtime_config)!==JSON.stringify(first.runtime_config)||s.r.dataset.claims_sha256!==first.dataset.claims_sha256||s.r.dataset.corpus_sha256!==first.dataset.corpus_sha256)throw Error('FEVER shard provenance mismatch');
+            n+=k;h+=s.r.metrics.open_candidate_recall_hits;d+=s.r.metrics.open_candidate_recall_denominator;acc+=s.r.metrics.label_accuracy*k;pacc+=s.r.metrics.production_policy_mapped_accuracy*k;rows.push(...s.p);}
+          if(n!==19998||new Set(rows.map(x=>String(x.id))).size!==19998)throw Error('FEVER full claim count/IDs mismatch');
+          rows.sort((x,y)=>Number(x.id)-Number(y.id));
+          const out={...first,dataset:{...first.dataset,evaluation_count:n,candidate_recall_denominator:d},metrics:{...first.metrics,label_accuracy:acc/n,production_policy_mapped_accuracy:pacc/n,open_candidate_recall:d?h/d:null,open_candidate_recall_hits:h,open_candidate_recall_denominator:d},scorer_input:rows,provenance:{...first.provenance,generated_at:new Date().toISOString()}};
+          fs.mkdirSync('artifacts/v3/fever',{recursive:true});fs.writeFileSync('artifacts/v3/fever/truthlens-adapter-report.json',JSON.stringify(out,null,2)+'\n');fs.writeFileSync('artifacts/v3/fever/truthlens-predictions.json',JSON.stringify(rows,null,2)+'\n');
+          NODE
       - name: Install pinned FEVER scorer dependency
         run: python3 -m pip install --disable-pip-version-check --no-input six
       - name: Run official FEVER scorer
-        run: |
-          node scripts/benchmarks/v3FeverOfficialEvaluate.mjs \
-            --predictions=artifacts/v3/fever/truthlens-predictions.json \
-            --actual=artifacts/v3/benchmark-assets/fever/shared_task_dev.jsonl \
-            --output=artifacts/v3/fever/official-scorer-run.json \
-            --commit-sha="$TRUTHLENS_EVALUATED_COMMIT_SHA"
+        run: node scripts/benchmarks/v3FeverOfficialEvaluate.mjs --predictions=artifacts/v3/fever/truthlens-predictions.json --actual=artifacts/v3/benchmark-assets/fever/shared_task_dev.jsonl --output=artifacts/v3/fever/official-scorer-run.json --commit-sha="$TRUTHLENS_EVALUATED_COMMIT_SHA"
       - name: Assert complete FEVER score artifact
         run: |
           node - <<'NODE'
-          const fs = require('fs');
-          const score = JSON.parse(fs.readFileSync('artifacts/v3/fever/official-scorer-run.json','utf8'));
-          const adapter = JSON.parse(fs.readFileSync('artifacts/v3/fever/truthlens-adapter-report.json','utf8'));
-          if (score.benchmark_id !== 'fever' || score.evaluation_count !== 19998) throw new Error('FEVER score count or benchmark mismatch');
-          if (adapter.dataset?.evaluation_count !== 19998) throw new Error('FEVER adapter count mismatch');
-          for (const key of ['strict_score','label_accuracy','evidence_precision','evidence_recall','evidence_f1']) {
-            if (!Number.isFinite(score.metrics?.[key])) throw new Error('Missing FEVER metric: ' + key);
-          }
-          console.log(JSON.stringify({benchmark_id:score.benchmark_id,evaluation_count:score.evaluation_count,metrics:score.metrics},null,2));
+          const fs=require('fs'),s=JSON.parse(fs.readFileSync('artifacts/v3/fever/official-scorer-run.json')),a=JSON.parse(fs.readFileSync('artifacts/v3/fever/truthlens-adapter-report.json'));
+          if(s.benchmark_id!=='fever'||s.evaluation_count!==19998||a.dataset?.evaluation_count!==19998)throw Error('FEVER count mismatch');
+          for(const k of ['strict_score','label_accuracy','evidence_precision','evidence_recall','evidence_f1'])if(!Number.isFinite(s.metrics?.[k]))throw Error('Missing metric '+k);
           NODE
       - uses: actions/upload-artifact@v4
         with:
