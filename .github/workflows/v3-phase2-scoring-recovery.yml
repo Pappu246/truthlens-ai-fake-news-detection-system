@@ -94,8 +94,8 @@ jobs:
           console.log('Full-split requirements verified:', JSON.stringify(required));
           NODE
 
-  fever-full:
-    name: FEVER labeled dev 19,998-claim evaluation
+  fever-candidates:
+    name: FEVER full candidate preparation (19,998 claims)
     runs-on: ubuntu-latest
     timeout-minutes: 360
     needs: syntax
@@ -108,11 +108,10 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - run: npm ci
-      - name: Install local pretrained runtime
-        run: npm install --no-save --package-lock=false --onnxruntime-node-install-cuda=skip @huggingface/transformers@3.7.6 onnxruntime-node@1.21.0
-      - name: Download and verify sealed V2 models
-        run: npm run download:v2-models
       - name: Install research-only fast JSON parser
         run: python3 -m pip install --disable-pip-version-check --no-input orjson
       - name: Materialize exact FEVER inputs
@@ -125,29 +124,86 @@ jobs:
           shard="$(find artifacts/v3/benchmark-assets/fever/wiki-pages -name 'wiki-*.jsonl' -print -quit)"
           test -n "$shard"
           echo "wiki_dir=$(dirname "$shard")" >> "$GITHUB_OUTPUT"
-      - name: Prepare full FEVER candidates
+      - name: Prepare all FEVER candidates
         run: |
-          python3 scripts/benchmarks/v3FeverPrepareCandidates.py             --wiki-dir="${{ steps.locate.outputs.wiki_dir }}"             --claims=artifacts/v3/benchmark-assets/fever/shared_task_dev.jsonl             --db=artifacts/v3/benchmark-assets/fever/fever-sentences.sqlite             --output=artifacts/v3/fever/candidates.jsonl             --build-index             --top-k=100
-      - name: Assert full FEVER candidate count
+          python3 scripts/benchmarks/v3FeverPrepareCandidates.py \
+            --wiki-dir="${{ steps.locate.outputs.wiki_dir }}" \
+            --claims=artifacts/v3/benchmark-assets/fever/shared_task_dev.jsonl \
+            --db=artifacts/v3/benchmark-assets/fever/fever-sentences.sqlite \
+            --output=artifacts/v3/fever/candidates.jsonl \
+            --build-index \
+            --top-k=100
+      - name: Assert complete candidate set
         run: test "$(wc -l < artifacts/v3/fever/candidates.jsonl)" -eq 19998
+      - uses: actions/upload-artifact@v4
+        with:
+          name: truthlens-v3-fever-candidates-${{ github.run_number }}
+          path: |
+            artifacts/v3/fever/candidates.jsonl
+            artifacts/v3/benchmark-assets/fever/shared_task_dev.jsonl
+            artifacts/v3/benchmark-assets/fever/asset-manifest.json
+          if-no-files-found: error
+          retention-days: 1
+
+  fever-full:
+    name: FEVER labeled dev 19,998-claim evaluation
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    needs: fever-candidates
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: npm ci
+      - name: Install local pretrained runtime
+        run: npm install --no-save --package-lock=false --onnxruntime-node-install-cuda=skip @huggingface/transformers@3.7.6 onnxruntime-node@1.21.0
+      - name: Download and verify sealed V2 models
+        run: npm run download:v2-models
+      - name: Install FEVER candidate artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: truthlens-v3-fever-candidates-${{ github.run_number }}
+          path: artifacts/v3
       - name: Run TruthLens FEVER full evaluation
         run: |
-          npx tsx scripts/benchmarks/v3FeverEvaluate.ts             --input=artifacts/v3/fever/candidates.jsonl             --max-claims=19998             --output=artifacts/v3/fever/truthlens-adapter-report.json             --predictions-output=artifacts/v3/fever/truthlens-predictions.json             --claims-sha256="$(jq -r '.files[] | select(.name=="shared_task_dev.jsonl") | .sha256' artifacts/v3/benchmark-assets/fever/asset-manifest.json)"             --corpus-sha256="$(jq -r '.files[] | select(.name=="wiki-pages.zip") | .sha256' artifacts/v3/benchmark-assets/fever/asset-manifest.json)"             --commit-sha="$TRUTHLENS_EVALUATED_COMMIT_SHA"             --config-sha256="$(sha256sum research/multibenchmark-manifest.json | cut -d' ' -f1)"
+          npx tsx scripts/benchmarks/v3FeverEvaluate.ts \
+            --input=artifacts/v3/fever/candidates.jsonl \
+            --max-claims=19998 \
+            --output=artifacts/v3/fever/truthlens-adapter-report.json \
+            --predictions-output=artifacts/v3/fever/truthlens-predictions.json \
+            --claims-sha256="$(jq -r '.files[] | select(.name=="shared_task_dev.jsonl") | .sha256' artifacts/v3/benchmark-assets/fever/asset-manifest.json)" \
+            --corpus-sha256="$(jq -r '.files[] | select(.name=="wiki-pages.zip") | .sha256' artifacts/v3/benchmark-assets/fever/asset-manifest.json)" \
+            --commit-sha="$TRUTHLENS_EVALUATED_COMMIT_SHA" \
+            --config-sha256="$(sha256sum research/multibenchmark-manifest.json | cut -d' ' -f1)"
+      - name: Install pinned FEVER scorer dependency
+        run: python3 -m pip install --disable-pip-version-check --no-input six
       - name: Run official FEVER scorer
         run: |
-          python3 -m pip install --disable-pip-version-check --no-input six
-          node scripts/benchmarks/v3FeverOfficialEvaluate.mjs             --predictions=artifacts/v3/fever/truthlens-predictions.json             --actual=artifacts/v3/benchmark-assets/fever/shared_task_dev.jsonl             --output=artifacts/v3/fever/official-scorer-run.json             --commit-sha="$TRUTHLENS_EVALUATED_COMMIT_SHA"
+          node scripts/benchmarks/v3FeverOfficialEvaluate.mjs \
+            --predictions=artifacts/v3/fever/truthlens-predictions.json \
+            --actual=artifacts/v3/benchmark-assets/fever/shared_task_dev.jsonl \
+            --output=artifacts/v3/fever/official-scorer-run.json \
+            --commit-sha="$TRUTHLENS_EVALUATED_COMMIT_SHA"
       - name: Assert complete FEVER score artifact
         run: |
           node - <<'NODE'
           const fs = require('fs');
-          const a = JSON.parse(fs.readFileSync('artifacts/v3/fever/official-scorer-run.json','utf8'));
-          if (a.benchmark_id !== 'fever') throw new Error('benchmark_id mismatch');
-          if (a.evaluation_count !== 19998) throw new Error('evaluation_count mismatch: ' + a.evaluation_count);
-          for (const k of ['strict_score','label_accuracy','evidence_precision','evidence_recall','evidence_f1']) {
-            if (!Number.isFinite(a.metrics?.[k])) throw new Error('missing metric: ' + k);
+          const score = JSON.parse(fs.readFileSync('artifacts/v3/fever/official-scorer-run.json','utf8'));
+          const adapter = JSON.parse(fs.readFileSync('artifacts/v3/fever/truthlens-adapter-report.json','utf8'));
+          if (score.benchmark_id !== 'fever' || score.evaluation_count !== 19998) throw new Error('FEVER score count or benchmark mismatch');
+          if (adapter.dataset?.evaluation_count !== 19998) throw new Error('FEVER adapter count mismatch');
+          for (const key of ['strict_score','label_accuracy','evidence_precision','evidence_recall','evidence_f1']) {
+            if (!Number.isFinite(score.metrics?.[key])) throw new Error('Missing FEVER metric: ' + key);
           }
-          console.log(JSON.stringify({benchmark_id:a.benchmark_id,evaluation_count:a.evaluation_count,metrics:a.metrics},null,2));
+          console.log(JSON.stringify({benchmark_id:score.benchmark_id,evaluation_count:score.evaluation_count,metrics:score.metrics},null,2));
           NODE
       - uses: actions/upload-artifact@v4
         with:
@@ -156,8 +212,8 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-  feverous-full:
-    name: FEVEROUS full 7,890-claim evaluation
+  feverous-candidates:
+    name: FEVEROUS full candidate preparation (7,890 claims)
     runs-on: ubuntu-latest
     timeout-minutes: 360
     needs: syntax
@@ -195,10 +251,6 @@ jobs:
         with:
           python-version: '3.11'
       - run: npm ci
-      - name: Install local pretrained runtime
-        run: npm install --no-save --package-lock=false --onnxruntime-node-install-cuda=skip @huggingface/transformers@3.7.6 onnxruntime-node@1.21.0
-      - name: Download and verify sealed V2 models
-        run: npm run download:v2-models
       - name: Install research-only fast JSON parser
         run: python3 -m pip install --disable-pip-version-check --no-input orjson
       - name: Materialize exact FEVEROUS inputs
@@ -211,38 +263,83 @@ jobs:
           db_path="$(find artifacts/v3/benchmark-assets/feverous/wiki-db -name '*.db' -print -quit)"
           test -n "$db_path"
           echo "db_path=$db_path" >> "$GITHUB_OUTPUT"
-      - name: Prepare full FEVEROUS candidates
+      - name: Prepare all FEVEROUS candidates
         run: |
-          python3 scripts/benchmarks/v3FeverousPrepareCandidates.py             --db="${{ steps.locate.outputs.db_path }}"             --claims=artifacts/v3/benchmark-assets/feverous/dev.jsonl             --output=artifacts/v3/feverous/candidates.jsonl             --max-claims=7890
-      - name: Assert full FEVEROUS candidate count
+          python3 scripts/benchmarks/v3FeverousPrepareCandidates.py \
+            --db="${{ steps.locate.outputs.db_path }}" \
+            --claims=artifacts/v3/benchmark-assets/feverous/dev.jsonl \
+            --output=artifacts/v3/feverous/candidates.jsonl \
+            --max-claims=7890
+      - name: Assert complete candidate set
         run: test "$(wc -l < artifacts/v3/feverous/candidates.jsonl)" -eq 7890
+      - uses: actions/upload-artifact@v4
+        with:
+          name: truthlens-v3-feverous-candidates-${{ github.run_number }}
+          path: artifacts/v3/feverous/candidates.jsonl
+          if-no-files-found: error
+          retention-days: 1
+
+  feverous-full:
+    name: FEVEROUS full 7,890-claim evaluation
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    needs: feverous-candidates
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: npm ci
+      - name: Install local pretrained runtime
+        run: npm install --no-save --package-lock=false --onnxruntime-node-install-cuda=skip @huggingface/transformers@3.7.6 onnxruntime-node@1.21.0
+      - name: Download and verify sealed V2 models
+        run: npm run download:v2-models
+      - name: Install research-only fast JSON parser
+        run: python3 -m pip install --disable-pip-version-check --no-input orjson
+      - name: Install FEVEROUS candidate artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: truthlens-v3-feverous-candidates-${{ github.run_number }}
+          path: artifacts/v3
       - name: Run TruthLens FEVEROUS full evaluation
         env:
           TRUTHLENS_NLI_CONCURRENCY: '8'
         run: |
-          npx tsx scripts/benchmarks/v3FeverousEvaluate.ts             --input=artifacts/v3/feverous/candidates.jsonl             --max-claims=7890             --output=artifacts/v3/feverous/truthlens-predictions.jsonl             --report=artifacts/v3/feverous/truthlens-adapter-report.json             --commit-sha="$TRUTHLENS_EVALUATED_COMMIT_SHA"
-      - name: Install pinned FEVEROUS scorer dependencies
+          npx tsx scripts/benchmarks/v3FeverousEvaluate.ts \
+            --input=artifacts/v3/feverous/candidates.jsonl \
+            --max-claims=7890 \
+            --output=artifacts/v3/feverous/truthlens-predictions.jsonl \
+            --report=artifacts/v3/feverous/truthlens-adapter-report.json \
+            --commit-sha="$TRUTHLENS_EVALUATED_COMMIT_SHA"
+      - name: Install FEVEROUS scorer dependencies
         run: |
           python3 -m pip install --disable-pip-version-check --no-input "jsonlines==3.1.0" "clean-text==0.6.0"
           python3 -c 'import jsonlines; from cleantext import clean; print("Pinned FEVEROUS scorer dependencies import successfully")'
-      - name: Install FEVEROUS official scorer dependency
-        run: python3 -m pip install --disable-pip-version-check --no-input jsonlines
-      - name: Verify FEVEROUS scorer dependency import
-        run: python3 -c 'import jsonlines; print("FEVEROUS scorer dependency import passed")'
       - name: Run official FEVEROUS scorer
         run: |
-          node scripts/benchmarks/v3FeverousOfficialEvaluate.mjs             --input=artifacts/v3/feverous/truthlens-predictions.jsonl             --output=artifacts/v3/feverous/official-scorer-run.json             --commit-sha="$TRUTHLENS_EVALUATED_COMMIT_SHA"
+          node scripts/benchmarks/v3FeverousOfficialEvaluate.mjs \
+            --input=artifacts/v3/feverous/truthlens-predictions.jsonl \
+            --output=artifacts/v3/feverous/official-scorer-run.json \
+            --commit-sha="$TRUTHLENS_EVALUATED_COMMIT_SHA"
       - name: Assert complete FEVEROUS score artifact
         run: |
           node - <<'NODE'
           const fs = require('fs');
-          const a = JSON.parse(fs.readFileSync('artifacts/v3/feverous/official-scorer-run.json','utf8'));
-          if (a.benchmark_id !== 'feverous') throw new Error('benchmark_id mismatch');
-          if (a.evaluation_count !== 7890) throw new Error('evaluation_count mismatch: ' + a.evaluation_count);
-          for (const k of ['strict_score','label_accuracy','evidence_precision','evidence_recall','evidence_f1']) {
-            if (!Number.isFinite(a.metrics?.[k])) throw new Error('missing metric: ' + k);
+          const score = JSON.parse(fs.readFileSync('artifacts/v3/feverous/official-scorer-run.json','utf8'));
+          const adapter = JSON.parse(fs.readFileSync('artifacts/v3/feverous/truthlens-adapter-report.json','utf8'));
+          if (score.benchmark_id !== 'feverous' || score.evaluation_count !== 7890) throw new Error('FEVEROUS score count or benchmark mismatch');
+          if (adapter.dataset?.evaluation_count !== 7890) throw new Error('FEVEROUS adapter count mismatch');
+          for (const key of ['strict_score','label_accuracy','evidence_precision','evidence_recall','evidence_f1']) {
+            if (!Number.isFinite(score.metrics?.[key])) throw new Error('Missing FEVEROUS metric: ' + key);
           }
-          console.log(JSON.stringify({benchmark_id:a.benchmark_id,evaluation_count:a.evaluation_count,metrics:a.metrics},null,2));
+          console.log(JSON.stringify({benchmark_id:score.benchmark_id,evaluation_count:score.evaluation_count,metrics:score.metrics},null,2));
           NODE
       - uses: actions/upload-artifact@v4
         with:
