@@ -44,7 +44,7 @@ async function main() {
   const reports = [];
   let globalIndex = 0;
   let labelCorrect = 0;
-  let productionCorrect = 0;
+  let productionAccuracyWeighted = 0;
   let recallHits = 0;
   let recallDenominator = 0;
   try {
@@ -79,13 +79,13 @@ async function main() {
         }
         await predictionOut.write(raw + '\n');
         if (actual.predicted_label === expected.label) labelCorrect++;
-        const productionLabel = actual.truthlens_provenance?.production_verdict;
-        const mapped = productionLabel === 'TRUE' ? 'SUPPORTS' : productionLabel === 'FALSE' ? 'REFUTES' : 'NOT ENOUGH INFO';
-        if (mapped === expected.label) productionCorrect++;
+
         shardCount++;
         globalIndex++;
       }
       if (shardCount !== count) throw new Error('Shard prediction count mismatch at start=' + range.start);
+      if (!Number.isFinite(report.metrics?.label_accuracy) || !Number.isFinite(report.metrics?.production_policy_mapped_accuracy)) throw new Error('Shard metrics missing at start=' + range.start);
+      productionAccuracyWeighted += report.metrics.production_policy_mapped_accuracy * count;
       reports.push(report);
       recallHits += report.metrics.open_candidate_recall_hits;
       recallDenominator += report.metrics.open_candidate_recall_denominator;
@@ -118,7 +118,7 @@ async function main() {
     performance: { aggregation: '16 isolated shards; cache statistics are shard-local', shard_count: reports.length },
     metrics: {
       label_accuracy: labelCorrect / TOTAL,
-      production_policy_mapped_accuracy: productionCorrect / TOTAL,
+      production_policy_mapped_accuracy: productionAccuracyWeighted / TOTAL,
       open_candidate_recall: recallDenominator ? recallHits / recallDenominator : null,
       open_candidate_recall_hits: recallHits,
       open_candidate_recall_denominator: recallDenominator
