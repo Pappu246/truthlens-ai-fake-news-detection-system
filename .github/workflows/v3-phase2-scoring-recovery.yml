@@ -66,6 +66,7 @@ jobs:
           node --check scripts/benchmarks/v3FeverOfficialEvaluate.mjs
           node --check scripts/v3Phase2ResumableCoordinator.mjs
           node --check scripts/benchmarks/v3FeverousOfficialEvaluate.mjs
+          node --check scripts/benchmarks/v3FeverousShardAggregate.mjs
           npx tsc --noEmit
           npx tsx scripts/benchmarks/v3JsonlTests.ts
           npx tsx scripts/benchmarks/v3EmbeddingCacheTests.ts
