@@ -307,7 +307,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: truthlens-v3-feverous-candidates-${{ github.run_number }}
-          path: artifacts/v3
+          path: artifacts/v3/feverous
       - name: Run TruthLens FEVEROUS full evaluation
         env:
           TRUTHLENS_NLI_CONCURRENCY: '8'
