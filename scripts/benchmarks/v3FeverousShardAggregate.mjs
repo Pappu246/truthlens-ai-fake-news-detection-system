@@ -40,6 +40,9 @@ async function main() {
   const candidateFile = path.resolve(args.candidates);
   const shardRoot = path.resolve(args.shards);
   const candidateIter = lines(candidateFile)[Symbol.asyncIterator]();
+  const reportFiles = await collectFiles(shardRoot, 'truthlens-adapter-report.json');
+  if (reportFiles.length !== RANGES.length) throw new Error('Expected exactly ' + RANGES.length + ' shard reports, found ' + reportFiles.length);
+  await fs.mkdir(path.dirname(path.resolve(args.predictions)), { recursive: true });
   const predictionOut = await fs.open(path.resolve(args.predictions), 'w');
   const reports = [];
   let globalIndex = 0;
@@ -49,7 +52,6 @@ async function main() {
   let recallDenominator = 0;
   try {
     for (const range of RANGES) {
-      const reportFiles = await collectFiles(shardRoot, 'truthlens-adapter-report.json');
       const matches = [];
       for (const reportPath of reportFiles) {
         const report = JSON.parse(await fs.readFile(reportPath, 'utf8'));
@@ -74,8 +76,16 @@ async function main() {
         if (actual.id !== expected.id || actual.claim !== expected.claim || actual.label !== expected.label) {
           throw new Error('Prediction/candidate identity mismatch at global row ' + globalIndex);
         }
-        if (!Array.isArray(actual.predicted_evidence) || actual.evidence === undefined) {
-          throw new Error('Prediction schema mismatch at global row ' + globalIndex);
+        if (!Array.isArray(actual.predicted_evidence) || actual.evidence === undefined ||
+            stable(actual.evidence) !== stable(expected.gold_evidence)) {
+          throw new Error('Prediction schema/gold-evidence mismatch at global row ' + globalIndex);
+        }
+        const candidateIds = new Set((expected.candidates || []).map((item) => item.feverous_id));
+        if (actual.predicted_evidence.some((id) => typeof id !== 'string' || !candidateIds.has(id))) {
+          throw new Error('Predicted evidence is not grounded in the candidate set at global row ' + globalIndex);
+        }
+        if (!['SUPPORTS', 'REFUTES', 'NOT ENOUGH INFO'].includes(actual.predicted_label)) {
+          throw new Error('Invalid FEVEROUS predicted label at global row ' + globalIndex);
         }
         await predictionOut.write(raw + '\n');
         if (actual.predicted_label === expected.label) labelCorrect++;
