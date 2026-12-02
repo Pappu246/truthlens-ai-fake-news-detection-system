@@ -1,0 +1,28 @@
+name: FEVEROUS shard patch syntax
+
+on:
+  pull_request:
+    branches:
+      - codex/averitec-provenance-guard-fix
+    paths:
+      - 'scripts/benchmarks/v3FeverousShardAggregate.mjs'
+      - '.github/workflows/v3-phase2-scoring-recovery.yml'
+      - '.github/workflows/v3-feverous-shard-syntax.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  syntax:
+    name: FEVEROUS shard syntax only
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Parse the shard aggregator
+        run: node --check scripts/benchmarks/v3FeverousShardAggregate.mjs
