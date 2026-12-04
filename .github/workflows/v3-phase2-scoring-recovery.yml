@@ -15,6 +15,7 @@ on:
   pull_request:
     branches:
       - main
+      - codex/averitec-provenance-guard-fix
     paths:
       - 'scripts/benchmarks/**'
       - 'scripts/v3Phase2ResumableCoordinator.mjs'
