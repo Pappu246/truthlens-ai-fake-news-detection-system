@@ -99,11 +99,11 @@ export function modelMetadata(
   };
 }
 
-export async function createLocalNliContext(relatednessFloor = 0.15) {
+export async function createLocalNliContext(relatednessFloor = 0.15, researchTrace = false) {
   await verifySealedModels();
   const baseEmbeddingModel = new TransformerEmbeddingModel();
   const embeddingModel = new LruEmbeddingModel(baseEmbeddingModel, 25_000);
-  const nliAdapter = new PretrainedNliAdapter({ embeddingModel, relatednessFloor });
+  const nliAdapter = new PretrainedNliAdapter({ embeddingModel, relatednessFloor, researchTrace });
   return {
     embeddingModel,
     embeddingCache: embeddingModel,
