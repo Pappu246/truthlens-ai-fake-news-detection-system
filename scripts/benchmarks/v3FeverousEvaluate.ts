@@ -153,7 +153,8 @@ async function main() {
         'Official FEVEROUS scoring uses the benchmark-specific weighted NLI evidence vote.',
         'Production-policy mapped accuracy is reported separately.',
         'Gold evidence is never supplied as predicted_evidence or passed to retrieval/NLI.',
-        'Local sealed DeBERTa NLI and MiniLM embeddings are used; no remote inference or heuristic fallback is allowed.'
+        'Local sealed DeBERTa NLI and MiniLM embeddings are used; no remote inference or heuristic fallback is allowed.',
+        'Per-evidence NLI probabilities and benchmark vote weights are recorded for diagnosis; research tracing does not alter labels or vote aggregation.'
       ]
     };
     const reportPath = path.resolve(arg('report', 'artifacts/v3/feverous/truthlens-adapter-report.json')!);
