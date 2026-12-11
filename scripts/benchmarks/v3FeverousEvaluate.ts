@@ -40,9 +40,9 @@ async function main() {
   if (!/^[a-f0-9]{40}$/i.test(evaluatedCommitSha)) throw new Error('An exact evaluated commit SHA is required.');
   const protocolManifestPath = path.resolve('research/multibenchmark-manifest.json');
   const protocolManifestSha256 = crypto.createHash('sha256').update(fs.readFileSync(protocolManifestPath)).digest('hex');
-  const runtimeConfig = { per_query_top_k: 20, final_pipeline_k: 8, nli_concurrency: Number(process.env.TRUTHLENS_NLI_CONCURRENCY || 8), relatedness_floor: 0.15, max_pair_tokens: 384, full_text_enrichment: false, prior_override: 'disabled', embedding_cache_capacity: 25000 };
+  const runtimeConfig = { per_query_top_k: 20, final_pipeline_k: 8, nli_concurrency: Number(process.env.TRUTHLENS_NLI_CONCURRENCY || 8), relatedness_floor: 0.15, max_pair_tokens: 384, full_text_enrichment: false, prior_override: 'disabled', embedding_cache_capacity: 25000, research_trace_enabled: true };
   const runtimeConfigSha256 = sha256Json(runtimeConfig);
-  const context = await createLocalNliContext();
+  const context = await createLocalNliContext(0.15, true);
   const predictions: unknown[] = [];
   let candidateRecall = 0;
   let candidateRecallDenominator = 0;
@@ -79,6 +79,23 @@ async function main() {
         .slice().sort((a, b) => b.rerank_score - a.rerank_score).slice(0, 5)
         .map(e => row.candidates.find(c => c.url === e.url)?.feverous_id || null)
         .filter((value): value is string => Boolean(value));
+      const evidenceTrace = result.provenance.evidence.map(e => ({
+        evidence_id: e.evidence_id,
+        feverous_id: row.candidates.find(c => c.url === e.url)?.feverous_id ?? null,
+        exact_passage: e.exact_passage,
+        nli_label: e.nli_label,
+        nli_confidence: e.nli_confidence,
+        rerank_score: e.rerank_score,
+        is_duplicate_cluster: e.is_duplicate_cluster,
+        research_trace: e.research_trace ?? null,
+        research_decision_trace: e.research_decision_trace ?? null
+      }));
+      const benchmarkVoteTotals = evidenceTrace.reduce((totals, e) => {
+        const vote = e.research_decision_trace?.vote_direction;
+        if (vote === 'SUPPORTS') totals.support_weight += e.research_decision_trace?.vote_weight ?? 0;
+        else if (vote === 'REFUTES') totals.refute_weight += e.research_decision_trace?.vote_weight ?? 0;
+        return totals;
+      }, { support_weight: 0, refute_weight: 0 });
       predictions.push({
         id: row.id, claim: row.claim, label: row.label, predicted_label: predictedLabel,
         evidence: row.gold_evidence, predicted_evidence: scoredEvidence,
@@ -87,7 +104,13 @@ async function main() {
           production_confidence: result.provenance.final_confidence,
           abstained: result.provenance.abstained,
           retrieval_summary: result.provenance.retrieval_summary,
-          evidence_urls: result.provenance.evidence.map(e => e.url)
+          evidence_urls: result.provenance.evidence.map(e => e.url),
+          evidence_trace: evidenceTrace,
+          benchmark_vote_totals: {
+            ...benchmarkVoteTotals,
+            predicted_label: predictedLabel,
+            tie_policy: 'NOT ENOUGH INFO'
+          }
         }
       });
       if (predictions.length % 25 === 0) console.log('Evaluated ' + (startIndex + predictions.length) + (limit !== undefined ? '/' + (startIndex + limit) : ' FEVEROUS claims'));
@@ -130,7 +153,8 @@ async function main() {
         'Official FEVEROUS scoring uses the benchmark-specific weighted NLI evidence vote.',
         'Production-policy mapped accuracy is reported separately.',
         'Gold evidence is never supplied as predicted_evidence or passed to retrieval/NLI.',
-        'Local sealed DeBERTa NLI and MiniLM embeddings are used; no remote inference or heuristic fallback is allowed.'
+        'Local sealed DeBERTa NLI and MiniLM embeddings are used; no remote inference or heuristic fallback is allowed.',
+        'Per-evidence NLI probabilities and benchmark vote weights are recorded for diagnosis; research tracing does not alter labels or vote aggregation.'
       ]
     };
     const reportPath = path.resolve(arg('report', 'artifacts/v3/feverous/truthlens-adapter-report.json')!);
